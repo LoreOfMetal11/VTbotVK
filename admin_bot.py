@@ -454,6 +454,15 @@ def route_message(user_id, text):
         return 'Не удалось сохранить или прочитать данные. Попробуй позже.', keyboard_rows([['Главное меню']])
 
 
+def clean_vk_markdown(text: str) -> str:
+  if not text:
+    return text
+  text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+  text = re.sub(r"(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)", r"\1", text)
+  text = text.replace("**", "")
+  return text.strip()
+
+
 def is_admin(user_id):
     try:
         ids = set()
@@ -489,10 +498,13 @@ def main():
     keyboards = {name: bot.make_keyboard(name) for name in bot.LAYOUTS}
     original_send = bot.send_answer
     def send(vk, peer_id, text, keyboard):
-        if threading.current_thread() is not threading.main_thread():
-            # Поздний ответ LLM не меняет текущую клавиатуру пользователя.
-            return vk.messages.send(peer_id=peer_id, message=text, random_id=bot.get_random_id())
-        return original_send(vk, peer_id, text, keyboard)
+      cleaned = clean_vk_markdown(text)
+      if threading.current_thread() is not threading.main_thread():
+        # Поздний ответ LLM не меняет текущую клавиатуру пользователя.
+        return vk.messages.send(
+            peer_id=peer_id, message=cleaned, random_id=bot.get_random_id()
+        )
+      return original_send(vk, peer_id, cleaned, keyboard)
     bot.send_answer = send
     for _ in range(bot.LLM_WORKERS):
         threading.Thread(target=bot.llm_worker, args=(vk, keyboards), daemon=True).start()
