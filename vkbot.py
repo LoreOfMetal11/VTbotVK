@@ -208,7 +208,7 @@ SPAM_WARNING = "Слишком много сообщений. Подожди м�
 LLM_ENABLED = True  # вкл/выкл
 RAG_ENABLED = True  # RAG: вкл/выкл
 LLM_URL = "http://127.0.0.1:11434/api/chat"  # Ollama
-LLM_MODEL = "qwen3.5-4b" # альтернатива - gemma4:e4b
+LLM_MODEL = "qwen3.5-4b"  # альтернатива - gemma4:e4b
 LLM_TIMEOUT = (5, 120)  # таймауты, сек
 LLM_MAX_TOKENS = 700  # лимит длины ответа
 LLM_NUM_CTX = 6144  # размер контекста
@@ -225,11 +225,16 @@ LLM_FALLBACK_ANSWER = (
     "Не получилось получить ответ. Попробуй позже или выбери раздел в меню.\n\n"
     "Контакты кафедры:\n" + VT_URL
 )
-LLM_NO_CONTEXT_ANSWER = UNKNOWN_ANSWER # RAG: нет подходящих данных
+LLM_NO_CONTEXT_ANSWER = UNKNOWN_ANSWER  # RAG: нет подходящих данных
+PLAIN_TEXT_RULE = (  # общее правило для обоих промптов
+    "Пиши обычным текстом без markdown: не используй символы **, #, `, "
+    "таблицы и ссылки в квадратных скобках. Перечисления оформляй строками, "
+    "начинающимися с «•». "
+)
 RAG_SYSTEM_PROMPT = (  # RAG: правила без дампа фактов
     "Ты — помощник кафедры «Вычислительная техника» (ВТ) ПГУ во ВКонтакте. "
     "Отвечай по-русски, понятно и достаточно подробно, только на основе данных из блока «Контекст». "
-    "При ответе не пиши в стилистике файла .md"
+    + PLAIN_TEXT_RULE +
     "Если в контексте нет ответа, скажи об этом и предложи обратиться "
     "в приёмную комиссию (телефон 66-62-89) или на сайт кафедры. "
     "Не выдумывай даты, цифры и требования."
@@ -237,6 +242,7 @@ RAG_SYSTEM_PROMPT = (  # RAG: правила без дампа фактов
 LLM_SYSTEM_PROMPT = (
     "Ты — помощник кафедры «Вычислительная техника» (ВТ) ПГУ во ВКонтакте. "
     "Отвечай кратко, по-русски и только по теме кафедры и поступления. "
+    + PLAIN_TEXT_RULE +
     "Если точного ответа не знаешь — честно скажи об этом и предложи обратиться "
     "в приёмную комиссию (телефон 66-62-89) или на сайт кафедры. "
     "Не выдумывай даты, цифры и требования.\n\n"
@@ -262,13 +268,6 @@ COMMANDS = {
 }
 for question, topic in FAQ:
     COMMANDS[normalize(question)] = topic
-
-
-def clean_vk_markdown(text: str) -> str:
-  text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
-  text = re.sub(r"(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)", r"\1", text)
-  text = text.replace("**", "")
-  return text.strip()
 
 
 def make_keyboard(section):
@@ -368,7 +367,7 @@ def make_answer(text):
 
 def send_answer(vk, peer_id, text, keyboard):
     params = {
-        "peer_id": peer_id, "message": clean_vk_markdown(text),
+        "peer_id": peer_id, "message": text,
         "keyboard": keyboard, "random_id": get_random_id(),
     }
     try:
@@ -413,6 +412,20 @@ llm_lock = threading.Lock()
 llm_busy_users = set()
 
 
+# LLM: очистка markdown для VK
+def to_plain_text(text):
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^\)]+)\)", r"\1: \2", text)  # ссылка
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)  # жирный
+    text = re.sub(r"__(.+?)__", r"\1", text, flags=re.S)
+    text = re.sub(r"(?<!\w)\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1", text)  # курсив
+    text = re.sub(r"`([^`]*)`", r"\1", text)  # код
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)  # заголовки
+    text = re.sub(r"^\s*[*+-]\s+", "• ", text, flags=re.M)  # маркированные списки
+    text = re.sub(r"^\s*-{3,}\s*$", "", text, flags=re.M)  # горизонтальные линии
+    text = re.sub(r"\n{3,}", "\n\n", text)  # лишние пустые строки
+    return text.strip()
+
+
 # LLM: запрос к модели
 def ask_llm(question):
     system_prompt = LLM_SYSTEM_PROMPT  # запасной вариант: факты из TOPICS
@@ -448,7 +461,7 @@ def ask_llm(question):
         response = requests.post(LLM_URL, json=payload, timeout=LLM_TIMEOUT)
         response.raise_for_status()
         data = response.json()
-        answer = data["message"]["content"].strip()
+        answer = to_plain_text(data["message"]["content"].strip())  # очистка markdown
         return answer or None
     except requests.HTTPError as error:  # LLM: ошибка HTTP с кодом от Ollama
         logging.warning(
