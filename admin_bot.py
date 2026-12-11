@@ -444,6 +444,8 @@ def route_message(user_id, text):
             )
             if not blocked:
                 answer = None
+        if answer == '[пусто]':
+            answer = bot.UNKNOWN_ANSWER
         return answer, kb
     except PermissionError:
         ADMIN_SESSIONS.pop(user_id, None)
