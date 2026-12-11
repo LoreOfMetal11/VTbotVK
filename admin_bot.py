@@ -432,7 +432,7 @@ def route_message(user_id, text):
         if allowed and (command in {'/админ', '/admin'} or user_id in ADMIN_SESSIONS):
             return admin_answer(user_id, text)
         if command in {'/админ', '/admin'}:
-            return '[пусто]', public_keyboard(user_id)
+            return '', None  # не админ: бот молчит
         answer, kb = public_answer(user_id, text)
         if answer == '[пусто]' and text and not text.startswith('/'):
             # Скрытые и удалённые кнопки не отправляем в LLM.
@@ -526,6 +526,8 @@ def main():
                             send(vk, uid, bot.SPAM_WARNING, public_keyboard(uid))
                         continue
                     answer, kb = route_message(uid, msg.get("text"))
+                    if answer == '':
+                        continue
                     if answer is None:
                         bot.handle_llm_request(vk, uid, msg.get("text"), {"main": kb})
                     else:
